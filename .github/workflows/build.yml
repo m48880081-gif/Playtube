@@ -88,8 +88,7 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/video/release/*.apk "out/PlayTube-Video-${{ github.run_number }}.apk"
-          cp app/build/outputs/apk/music/release/*.apk "out/PlayTube-Musik-${{ github.run_number }}.apk"
+          cp app/build/outputs/apk/release/*.apk "out/PlayTube-${{ github.run_number }}.apk"
           ls -la out
 
       # Pastikan APK utuh, bertanda tangan sah, dan versinya benar SEBELUM dirilis.
@@ -106,7 +105,7 @@ jobs:
           : > check.txt
           say() { echo "$*" >> check.txt; }
           : > "$GITHUB_WORKSPACE/release-notes.md"
-          echo "**PlayTube build ${{ github.run_number }}** (dua aplikasi: Video dan Musik)" >> "$GITHUB_WORKSPACE/release-notes.md"
+          echo "**PlayTube build ${{ github.run_number }}**" >> "$GITHUB_WORKSPACE/release-notes.md"
           for APK in *.apk; do
             say ""
             say "################ $APK ################"
@@ -179,8 +178,6 @@ jobs:
           {
             echo
             echo "- versionCode: $VERSION_CODE"
-            echo
-            echo "Dua aplikasi ini terpisah (bisa dipasang bersamaan). Kalau sudah ada PlayTube lama (satu aplikasi gabungan), boleh dibiarkan atau dicopot."
           } >> "$GITHUB_WORKSPACE/release-notes.md"
 
           [ $FAIL -eq 0 ]
