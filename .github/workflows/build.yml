@@ -17,7 +17,7 @@ jobs:
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
 
       # Jika repo berisi project.zip, bongkar dulu dan PAKAI isinya (bukan folder lama yang mungkin tertinggal).
       # Jika tidak ada project.zip, cari project di repo.
@@ -87,9 +87,9 @@ jobs:
         if: success()
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          mkdir -p out
-          cp app/build/outputs/apk/release/*.apk "out/PlayTube-${{ github.run_number }}.apk"
-          ls -la out
+          cd app/build/outputs/apk/release
+          for f in *.apk; do mv "$f" "PlayTube-${{ github.run_number }}.apk"; break; done
+          ls -la
 
       # Pastikan APK utuh, bertanda tangan sah, dan versinya benar SEBELUM dirilis.
       # Hasilnya tampil di Summary run dan di catatan rilis. Kalau ada yang gagal, APK tidak dirilis.
@@ -97,76 +97,67 @@ jobs:
         if: success()
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          cd out
+          cd app/build/outputs/apk/release
+          APK=$(ls *.apk | head -n 1)
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -n 1)
           AS="$BT/apksigner"; AAPT2="$BT/aapt2"; ZA="$BT/zipalign"
           set +e
           FAIL=0
           : > check.txt
           say() { echo "$*" >> check.txt; }
-          : > "$GITHUB_WORKSPACE/release-notes.md"
-          echo "**PlayTube build ${{ github.run_number }}**" >> "$GITHUB_WORKSPACE/release-notes.md"
-          for APK in *.apk; do
-            say ""
-            say "################ $APK ################"
 
-            say "== 1. Berkas APK utuh =="
-            if unzip -tq "$APK" >> check.txt 2>&1; then say "OK"; else say "GAGAL: berkas rusak"; FAIL=1; fi
+          say "== 1. Berkas APK utuh =="
+          if unzip -tq "$APK" >> check.txt 2>&1; then say "OK"; else say "GAGAL: berkas rusak"; FAIL=1; fi
 
-            say ""
-            say "== 2. Tanda tangan =="
-            if [ -x "$AS" ]; then
-              "$AS" verify --verbose --print-certs "$APK" > sig.txt 2>&1; RS=$?
-              cat sig.txt >> check.txt
-              if [ $RS -ne 0 ]; then
-                say "GAGAL: tanda tangan tidak sah atau APK belum ditandatangani"; FAIL=1
-              elif ! grep -Eq 'Verified using v[23] scheme.*: true' sig.txt; then
-                say "GAGAL: tidak ada tanda tangan v2/v3"; FAIL=1
-              else
-                say "OK"
-              fi
+          say ""
+          say "== 2. Tanda tangan =="
+          if [ -x "$AS" ]; then
+            "$AS" verify --verbose --print-certs "$APK" > sig.txt 2>&1; RS=$?
+            cat sig.txt >> check.txt
+            if [ $RS -ne 0 ]; then
+              say "GAGAL: tanda tangan tidak sah atau APK belum ditandatangani"; FAIL=1
+            elif ! grep -Eq 'Verified using v[23] scheme.*: true' sig.txt; then
+              say "GAGAL: tidak ada tanda tangan v2/v3"; FAIL=1
             else
-              say "apksigner tidak ditemukan, dilewati"
+              say "OK"
             fi
+          else
+            say "apksigner tidak ditemukan, dilewati"
+          fi
 
-            say ""
-            say "== 3. Isi manifest =="
-            if [ -x "$AAPT2" ]; then
-              "$AAPT2" dump badging "$APK" > badging.txt 2>&1
-              grep -E "^(package|sdkVersion|targetSdkVersion|application-label):" badging.txt >> check.txt
-              if grep -q "versionCode='$VERSION_CODE'" badging.txt; then
-                say "OK: versionCode = $VERSION_CODE"
-              else
-                say "GAGAL: versionCode di APK bukan $VERSION_CODE"; FAIL=1
-              fi
-              if "$AAPT2" dump xmltree "$APK" --file AndroidManifest.xml 2>/dev/null | grep -qi "testOnly"; then
-                say "GAGAL: APK bertanda testOnly (HP menolaknya)"; FAIL=1
-              fi
+          say ""
+          say "== 3. Isi manifest =="
+          if [ -x "$AAPT2" ]; then
+            "$AAPT2" dump badging "$APK" > badging.txt 2>&1
+            grep -E "^(package|sdkVersion|targetSdkVersion|application-label):" badging.txt >> check.txt
+            if grep -q "versionCode='$VERSION_CODE'" badging.txt; then
+              say "OK: versionCode = $VERSION_CODE"
             else
-              say "aapt2 tidak ditemukan, dilewati"
+              say "GAGAL: versionCode di APK bukan $VERSION_CODE"; FAIL=1
             fi
-
-            say ""
-            say "== 4. Perataan zip (zipalign) =="
-            if [ -x "$ZA" ]; then
-              if "$ZA" -c 4 "$APK" >> check.txt 2>&1; then say "OK"; else say "PERINGATAN: zipalign tidak lolos"; fi
-            else
-              say "zipalign tidak ditemukan, dilewati"
+            if "$AAPT2" dump xmltree "$APK" --file AndroidManifest.xml 2>/dev/null | grep -qi "testOnly"; then
+              say "GAGAL: APK bertanda testOnly (HP menolaknya)"; FAIL=1
             fi
+          else
+            say "aapt2 tidak ditemukan, dilewati"
+          fi
 
+          say ""
+          say "== 4. Perataan zip (zipalign) =="
+          if [ -x "$ZA" ]; then
+            if "$ZA" -c 4 "$APK" >> check.txt 2>&1; then say "OK"; else say "PERINGATAN: zipalign tidak lolos"; fi
+          else
+            say "zipalign tidak ditemukan, dilewati"
+          fi
 
-            SIZE=$(stat -c %s "$APK")
-            MB=$(awk -v s="$SIZE" 'BEGIN{printf "%.2f", s/1000000}' | tr . ,)
-            SHA=$(sha256sum "$APK" | cut -d' ' -f1)
-            echo "$SHA  $APK" > "$APK.sha256"
-            say ""
-            say "Ukuran  : $SIZE byte (sekitar $MB MB)"
-            say "SHA-256 : $SHA"
-            {
-              echo
-              echo "- \`$APK\` : $SIZE byte (sekitar $MB MB), SHA-256 \`$SHA\`"
-            } >> "$GITHUB_WORKSPACE/release-notes.md"
-          done
+          SIZE=$(stat -c %s "$APK")
+          MB=$(awk -v s="$SIZE" 'BEGIN{printf "%.2f", s/1000000}' | tr . ,)
+          MIB=$(awk -v s="$SIZE" 'BEGIN{printf "%.2f", s/1048576}' | tr . ,)
+          SHA=$(sha256sum "$APK" | cut -d' ' -f1)
+          echo "$SHA  $APK" > "$APK.sha256"
+          say ""
+          say "Ukuran  : $SIZE byte (sekitar $MB MB atau $MIB MiB)"
+          say "SHA-256 : $SHA"
 
           {
             echo '## Hasil periksa APK'
@@ -176,9 +167,15 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
           {
+            echo "**PlayTube build ${{ github.run_number }}**"
             echo
+            echo "- Berkas: \`$APK\`"
+            echo "- Ukuran asli: **$SIZE byte** (sekitar $MB MB atau $MIB MiB). Kalau ukuran file hasil unduhan di HP lebih kecil dari ini, unduhannya terputus: hapus lalu unduh ulang."
             echo "- versionCode: $VERSION_CODE"
-          } >> "$GITHUB_WORKSPACE/release-notes.md"
+            echo "- SHA-256: \`$SHA\`"
+            echo
+            echo "Kalau di HP sudah ada PlayTube lama, **copot dulu** (Setelan > Aplikasi > PlayTube > Copot), lalu pasang APK ini."
+          } > "$GITHUB_WORKSPACE/release-notes.md"
 
           [ $FAIL -eq 0 ]
 
@@ -190,5 +187,5 @@ jobs:
           name: PlayTube build ${{ github.run_number }}
           body_path: release-notes.md
           files: |
-            ${{ env.PROJECT_DIR }}/out/*.apk
-            ${{ env.PROJECT_DIR }}/out/*.apk.sha256
+            ${{ env.PROJECT_DIR }}/app/build/outputs/apk/release/*.apk
+            ${{ env.PROJECT_DIR }}/app/build/outputs/apk/release/*.apk.sha256
